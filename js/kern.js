@@ -9,6 +9,7 @@
  *  - GeoSphere TAWES-Stationen (10-min-Messwerte)               -> echte Messwerte Tal + Berg
  *  - GeoSphere Warnungen                                        -> Unwetterwarnungen + Gemeindename
  *  - ECMWF über Open-Meteo                                      -> Tag 3, Berg-Temperatur/Wind, Vortag
+ *  - Lawinenlagebericht (EAWS-Format, avalanche.report)         -> Gefahrenstufe in der Skitour-Ampel
  */
 (function (global) {
   'use strict';
@@ -468,6 +469,143 @@
   }
 
   // ------------------------------------------------------------------
+  // Lawinenlagebericht (EAWS-Format, über avalanche.report)
+  // ------------------------------------------------------------------
+  var LW_URL = 'https://static.avalanche.report/eaws_bulletins/';
+  var REGIONEN_URL = 'https://gebrandner-prog.github.io/Sportwetter/daten/lawinenregionen.json';
+  var STUFE = { low: 1, moderate: 2, considerable: 3, high: 4, very_high: 5 };
+  var STUFE_NAME = ['keine Angabe', 'gering', 'mäßig', 'erheblich', 'groß', 'sehr groß'];
+  var PROBLEM = {
+    new_snow: 'Neuschnee', wind_slab: 'Triebschnee', persistent_weak_layers: 'Altschnee',
+    wet_snow: 'Nassschnee', gliding_snow: 'Gleitschnee', cornices: 'Wechten',
+    no_distinct_avalanche_problem: 'kein ausgeprägtes Problem', favourable_situation: 'günstige Situation'
+  };
+  var WALDGRENZE = 1800; // m – „Waldgrenze“ im Bericht, grob für die Ostalpen
+  var LAWINE_SEITE = {
+    'AT-02': 'https://lawinenwarndienst.ktn.gv.at/', 'AT-04': 'https://www.land-oberoesterreich.gv.at/lawinenwarndienst.htm',
+    'AT-05': 'https://lawine.salzburg.at/', 'AT-06': 'https://www.lawine-steiermark.at/', 'AT-07': 'https://lawinen.report/',
+    'AT-08': 'https://warndienste.cnv.at/dibos/lawine/index.html', 'DE-BY': 'https://www.lawinenwarndienst-bayern.de/',
+    'IT-32-BZ': 'https://lawinen.report/'
+  };
+
+  function imRing(x, y, ring) {
+    var drin = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) drin = !drin;
+    }
+    return drin;
+  }
+  function findeRegion(regionen, lat, lon) {
+    if (!regionen) return null;
+    var ids = Object.keys(regionen);
+    for (var i = 0; i < ids.length; i++) {
+      var r = regionen[ids[i]], b = r.b;
+      if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) continue;
+      for (var k = 0; k < r.p.length; k++) if (imRing(lon, lat, r.p[k])) return ids[i];
+    }
+    return null;
+  }
+  function grenzeM(w) { return w === 'treeline' ? WALDGRENZE : (w ? Number(w) : null); }
+  function giltFuerHoehe(el, h) {
+    if (!el) return true;
+    var u = grenzeM(el.lowerBound), o = grenzeM(el.upperBound);
+    if (u !== null && h < u) return false;
+    if (o !== null && h > o) return false;
+    return true;
+  }
+  function hoehenText(el) {
+    if (!el) return 'alle Höhen';
+    if (el.lowerBound) return 'ab ' + (el.lowerBound === 'treeline' ? 'Waldgrenze' : el.lowerBound + ' m');
+    if (el.upperBound) return 'bis ' + (el.upperBound === 'treeline' ? 'Waldgrenze' : el.upperBound + ' m');
+    return 'alle Höhen';
+  }
+  function datumStr(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+  // Lädt den gültigen Bericht für die Region des Standorts (null außerhalb der Saison / Regionen)
+  function holeLawine(holeJson, lat, lon, regionen, ziel) {
+    var rid = findeRegion(regionen, lat, lon);
+    if (!rid) return Promise.resolve(null);
+    var gebiet = rid.split('-').slice(0, rid.indexOf('IT-') === 0 ? 3 : 2).join('-');
+    var jetzt = new Date(), heute = datumStr(jetzt);
+    var morgen = datumStr(new Date(jetzt.getTime() + 86400000));
+    var tage = jetzt.getHours() >= 17 ? [morgen, heute] : [heute];
+    function versuch(i) {
+      if (i >= tage.length) return Promise.resolve(null);
+      var url = LW_URL + tage[i] + '/' + tage[i] + '-' + gebiet + '.de.json';
+      return holeJson(url).then(function (d) {
+        var b = (d && d.bulletins || []).filter(function (x) {
+          return (x.regions || []).some(function (r) { return r.regionID === rid; });
+        })[0];
+        return b ? auswerten(b, tage[i]) : versuch(i + 1);
+      }, function () { return versuch(i + 1); });
+    }
+    function auswerten(b, tag) {
+      var regionName = (b.regions.filter(function (r) { return r.regionID === rid; })[0] || {}).name || rid;
+      var stufen = (b.dangerRatings || []).map(function (x) {
+        return { stufe: STUFE[x.mainValue] || 0, hoehe: hoehenText(x.elevation), el: x.elevation, zeit: x.validTimePeriod };
+      });
+      var max = stufen.reduce(function (m, x) { return Math.max(m, x.stufe); }, 0);
+      var anZiel = stufen.filter(function (x) { return giltFuerHoehe(x.el, ziel); }).reduce(function (m, x) { return Math.max(m, x.stufe); }, 0);
+      var tend = (b.tendency || [])[0] || null;
+      return {
+        regionId: rid, region: regionName, gueltigFuer: tag,
+        von: b.validTime ? Date.parse(b.validTime.startTime) : null,
+        bis: b.validTime ? Date.parse(b.validTime.endTime) : null,
+        veroeffentlicht: b.publicationTime ? Date.parse(b.publicationTime) : null,
+        stufeMax: max, stufeZiel: anZiel || max, stufeName: STUFE_NAME[anZiel || max],
+        stufen: stufen.map(function (x) { return { stufe: x.stufe, name: STUFE_NAME[x.stufe], hoehe: x.hoehe, zeit: x.zeit }; }),
+        probleme: (b.avalancheProblems || []).map(function (p) {
+          return { name: PROBLEM[p.problemType] || p.problemType, hoehe: hoehenText(p.elevation), expositionen: p.aspects || [], zeit: p.validTimePeriod };
+        }),
+        titel: b.highlights || '',
+        text: b.avalancheActivity && b.avalancheActivity.comment || '',
+        schneedecke: b.snowpackStructure && b.snowpackStructure.comment || '',
+        tendenz: tend ? { art: tend.tendencyType, text: tend.highlights || '' } : null,
+        quelle: b.source && b.source.provider ? b.source.provider.name : 'Lawinenwarndienst',
+        link: LAWINE_SEITE[gebiet] || 'https://lawinen.report/'
+      };
+    }
+    return versuch(0).catch(function () { return null; });
+  }
+
+  function holeLawinenRegionen(holeJson, url) {
+    return holeJson(url || REGIONEN_URL).then(function (d) { return d && d.regionen ? d.regionen : null; });
+  }
+
+  // Bericht in die Skitour-Ampel einrechnen
+  function lawineInAmpel(tage, lw) {
+    if (!lw) return;
+    var t = tage.filter(function (x) { return x.schluessel === lw.gueltigFuer; })[0];
+    if (t && t.ampel.skitour && t.ampel.skitour.farbe !== 'grau') {
+      var a = t.ampel.skitour, s = lw.stufeZiel;
+      var text = 'Lawinengefahr ' + s + ' – ' + lw.stufeName;
+      if (a.gruende.length === 1 && a.gruende[0].text === 'passt') a.gruende = [];
+      if (s >= 4) { a.farbe = 'rot'; a.gruende.unshift({ farbe: 'rot', text: text }); }
+      else if (s === 3) { a.farbe = schlechter(a.farbe, 'gelb'); a.gruende.unshift({ farbe: 'gelb', text: text }); }
+      else a.gruende.push({ farbe: 'gruen', text: text });
+      a.lawine = s;
+      if (a.spanne) a.spanne.schlecht = schlechter(a.spanne.schlecht, a.farbe);
+    }
+    // Folgetag: nur die Tendenz des Berichts
+    var naechster = tage.filter(function (x) { return x.schluessel > lw.gueltigFuer; })[0];
+    if (naechster && lw.tendenz && naechster.ampel.skitour && naechster.ampel.skitour.farbe !== 'grau') {
+      var tt = { increasing: 'steigt', steady: 'bleibt gleich', decreasing: 'sinkt' }[lw.tendenz.art];
+      if (tt) {
+        var g = naechster.ampel.skitour;
+        if (g.gruende.length === 1 && g.gruende[0].text === 'passt') g.gruende = [];
+        // vorsichtig: Tendenz ist nur eine grobe Aussage
+        var st = lw.stufeZiel, art = lw.tendenz.art;
+        var f = st >= 4 ? (art === 'decreasing' ? 'gelb' : 'rot')
+          : st === 3 ? 'gelb'
+          : (st === 2 && art === 'increasing') ? 'gelb' : 'gruen';
+        g.farbe = schlechter(g.farbe, f);
+        g.gruende.push({ farbe: f, text: 'Lawinengefahr ' + tt + ' (heute ' + lw.stufeZiel + ')' });
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Öffentliche Funktion
   // ------------------------------------------------------------------
   function berechne(holeJson, lat, lon, optionen) {
@@ -475,10 +613,18 @@
     if (optionen.zielhoehe) REGELN.zielhoehe = optionen.zielhoehe;
     var jetzt = Date.now();
     var liste = optionen.stationen ? Promise.resolve(optionen.stationen) : holeStationsListe(holeJson).catch(function () { return []; });
-    return liste.then(function (stationsListe) {
-      return holeAlles(holeJson, lat, lon, stationsListe).then(function (roh) {
+    var regionen = optionen.lawinenRegionen ? Promise.resolve(optionen.lawinenRegionen)
+      : holeLawinenRegionen(holeJson, optionen.regionenUrl).catch(function () { return null; });
+    return Promise.all([liste, regionen]).then(function (vorab) {
+      var stationsListe = vorab[0];
+      return Promise.all([
+        holeAlles(holeJson, lat, lon, stationsListe),
+        holeLawine(holeJson, lat, lon, vorab[1], REGELN.zielhoehe)
+      ]).then(function (beides) {
+        var roh = beides[0], lawine = beides[1];
         var stunden = baueStunden(roh, REGELN.zielhoehe);
         var tage = baueTage(stunden, jetzt);
+        lawineInAmpel(tage, lawine);
         var messung = leseMessung(roh);
         var warn = leseWarnungen(roh);
         var jetztStd = stunden.filter(function (s) { return s.ms >= stundeMs(jetzt); })[0] || null;
@@ -499,14 +645,15 @@
           warnungen: warn.liste,
           tage: tage,
           stationsListe: stationsListe,
-          lawinenUrl: land === 'Salzburg' ? LAWINE_SBG : LAWINE_URL,
+          lawine: lawine,
+          lawinenUrl: lawine ? lawine.link : (land === 'Salzburg' ? LAWINE_SBG : LAWINE_URL),
           fehler: fehler
         };
       });
     });
   }
 
-  var Kern = { berechne: berechne, REGELN: REGELN, holeStationsListe: holeStationsListe, _intern: { aufHoehe: aufHoehe, nullHoehe: nullHoehe, bewerte: bewerte, baueStunden: baueStunden, baueTage: baueTage } };
+  var Kern = { berechne: berechne, REGELN: REGELN, holeStationsListe: holeStationsListe, holeLawinenRegionen: holeLawinenRegionen, _intern: { aufHoehe: aufHoehe, nullHoehe: nullHoehe, bewerte: bewerte, baueStunden: baueStunden, baueTage: baueTage } };
   if (typeof module !== 'undefined' && module.exports) module.exports = Kern;
   global.SportwetterKern = Kern;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

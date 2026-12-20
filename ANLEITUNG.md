@@ -55,7 +55,20 @@ iOS aktualisiert Widgets selbst, meist alle 15–30 Minuten.
 Die Grenzwerte stehen in der Web-App unter **„Einstellungen & Regeln → So entstehen die Ampeln“**.
 Ändern: in `js/kern.js` oben im Block `REGELN` – oder einfach Claude sagen, was angepasst werden soll.
 
-**Wichtig für Skitouren:** Die App ersetzt **nicht** den Lawinenlagebericht. Der Link dazu ist in der App.
+### Lawinenlagebericht
+
+Im Winter zeigt die App den **Lawinenlagebericht für die Region deines Standorts** (Salzburg, alle anderen
+Bundesländer, Bayern und Südtirol). Er kommt im europäischen EAWS-Format über avalanche.report:
+
+- Gefahrenstufe auf der Zielhöhe (große farbige Zahl), Stufen je Höhenbereich, Lawinenprobleme mit
+  Expositionen (Windrose: dunkle Sektoren = betroffene Hänge), Tendenz und auf Tippen der ganze Text.
+- Die **Skitour-Ampel** rechnet die Gefahrenstufe ein: gelb ab Stufe 3, rot ab Stufe 4.
+  Für den Folgetag zählt nur die Tendenz – vorsichtig gerechnet.
+- Neuer Bericht meist ab 17 Uhr für den nächsten Tag, Aktualisierung um 7:30 Uhr.
+- Im Widget: farbiges Kästchen mit der Stufe, am Sperrbildschirm „⚠︎3“.
+
+**Wichtig:** Die App ersetzt **nicht** das Lesen des ganzen Berichts und die eigene Beurteilung im Gelände.
+Der Link zum vollständigen Bericht mit Karte ist in der Lawinen-Karte.
 
 ---
 
@@ -63,10 +76,12 @@ Die Grenzwerte stehen in der Web-App unter **„Einstellungen & Regeln → So en
 
 - Ordner: `index.html`, `css/app.css`, `js/kern.js` (Datenabruf + Ampeln, gemeinsam für App und Widget),
   `js/app.js` (Anzeige), `sw.js` (Offline-Hülle), `scriptable/Sportwetter.js` (Lader fürs Widget),
-  `scriptable/widget-modul.js` (Widget-Aussehen).
+  `scriptable/widget-modul.js` (Widget-Aussehen), `daten/lawinenregionen.json` (Grenzen der Lawinenregionen,
+  erzeugt mit `werkzeuge/lawinenregionen_bauen.py` – nur neu bauen, wenn die Warndienste Regionen ändern).
 - Das Widget lädt `kern.js` und `widget-modul.js` höchstens alle 6 Stunden neu von der Webseite.
   Änderungen kommen also automatisch aufs iPhone, ohne das Skript neu einzufügen.
 - Bei Änderungen an der Web-App: `?v=…` in `index.html` und `VERSION` in `sw.js` gemeinsam hochzählen.
 - Lokale Vorschau: Eintrag „sportwetter“ in `.claude/launch.json`, Port 8811.
-- Datenquellen: GeoSphere Austria Data Hub (CC BY 4.0), Open-Meteo (ECMWF, CC BY 4.0).
+- Datenquellen: GeoSphere Austria Data Hub (CC BY 4.0), Open-Meteo (ECMWF, CC BY 4.0),
+  Lawinenwarndienste über avalanche.report (EAWS-Bulletins), Regionsgrenzen von regions.avalanches.org.
   Grenze bei GeoSphere: 240 Abfragen pro Stunde je Gerät – ein Seitenaufruf braucht 5.

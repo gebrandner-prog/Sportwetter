@@ -60,6 +60,21 @@ async function stationen(Kern) {
   }
 }
 
+// Lawinen-Regionsgrenzen einmal pro Woche
+async function lawinenRegionen(Kern) {
+  const datei = pfad('lawinenregionen.json');
+  if (fm.fileExists(datei) && Date.now() - fm.modificationDate(datei).getTime() < 7 * 86400000) {
+    return JSON.parse(fm.readString(datei));
+  }
+  try {
+    const r = await Kern.holeLawinenRegionen(holeJson, BASIS + 'daten/lawinenregionen.json');
+    if (r) fm.writeString(datei, JSON.stringify(r));
+    return r;
+  } catch (e) {
+    return fm.fileExists(datei) ? JSON.parse(fm.readString(datei)) : null;
+  }
+}
+
 const familie = config.widgetFamily || 'medium';
 let widget;
 try {
@@ -67,7 +82,7 @@ try {
   const W = await modul('scriptable/widget-modul.js', 'widget-modul.js');
   const pos = await standort();
   const ziel = parseInt(args.widgetParameter, 10) || 2000;
-  const daten = await Kern.berechne(holeJson, pos.lat, pos.lon, { zielhoehe: ziel, stationen: await stationen(Kern) });
+  const daten = await Kern.berechne(holeJson, pos.lat, pos.lon, { zielhoehe: ziel, stationen: await stationen(Kern), lawinenRegionen: await lawinenRegionen(Kern) });
   const appUrl = BASIS + '?lat=' + pos.lat.toFixed(4) + '&lon=' + pos.lon.toFixed(4);
   widget = W.zeichne(daten, familie, appUrl);
 } catch (e) {

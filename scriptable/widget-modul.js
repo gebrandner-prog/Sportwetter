@@ -5,6 +5,7 @@
 const FARBE = { gruen: '#34c26b', gelb: '#f2b705', rot: '#ef4b3c', grau: '#7d8b95' };
 const SYMBOL = { sonnig: '☀️', wechselhaft: '⛅', bewoelkt: '☁️', schauer: '🌦️', regen: '🌧️', schnee: '🌨️', gewitter: '⛈️' };
 const KURZ = { mtb: 'MTB', wandern: 'Wan', skitour: 'Ski' };
+const LW_FARBE = ['#7d8b95', '#ccff66', '#ffff00', '#ff9900', '#ff3b30', '#ff3b30'];
 const LOCK = { gruen: '✓', gelb: '~', rot: '✗', grau: '–' };
 
 function t(x) { return (x === null || x === undefined) ? '–' : Math.round(x) + '°'; }
@@ -32,6 +33,8 @@ function aufbereiten(d) {
         grund: x.ampel[s].gruende[0].text, kippt: !!(x.ampel[s].spanne && x.ampel[s].spanne.schlecht !== x.ampel[s].farbe)
       }))
     })),
+    lawine: d.lawine ? { stufe: d.lawine.stufeZiel, name: d.lawine.stufeName, titel: d.lawine.titel, region: d.lawine.region,
+      tag: d.lawine.gueltigFuer, probleme: d.lawine.probleme.map(p => p.name) } : null,
     stand: d.stand
   };
 }
@@ -58,6 +61,18 @@ function punkt(stack, farbe, groesse) {
   return e;
 }
 function uhr(ms) { const d = new Date(ms); return d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
+
+function lawinenZeile(w, a, lang) {
+  if (!a.lawine) return;
+  const z = w.addStack(); z.centerAlignContent(); z.spacing = 5;
+  const box = z.addStack(); // farbiges Kästchen mit der Gefahrenstufe
+  box.backgroundColor = new Color(LW_FARBE[a.lawine.stufe] || LW_FARBE[0]);
+  box.cornerRadius = 3; box.setPadding(0, 4, 0, 4);
+  txt(box, a.lawine.stufe, 10, a.lawine.stufe >= 4 ? '#ffffff' : '#1b1b1b', true);
+  const tag = a.lawine.tag.split('-');
+  txt(z, 'Lawine ' + a.lawine.name + (lang && a.lawine.probleme.length ? ' · ' + a.lawine.probleme.join(', ') : '') +
+    ' (' + (+tag[2]) + '.' + (+tag[1]) + '.)', 10, '#d9e4ea');
+}
 
 function kopf(w, a, klein) {
   const k = w.addStack(); k.centerAlignContent();
@@ -93,7 +108,7 @@ function zeichne(d, familie, appUrl) {
   if (familie === 'accessoryRectangular') {
     const h = a.tage[0];
     txt(w, a.ort + ' ' + t(a.jetztT), 13, '#ffffff', true);
-    txt(w, h.ampel.map(x => KURZ[x.sport] + ' ' + LOCK[x.farbe]).join('  '), 12, '#ffffff');
+    txt(w, h.ampel.map(x => KURZ[x.sport] + ' ' + LOCK[x.farbe]).join('  ') + (a.lawine ? '  ⚠︎' + a.lawine.stufe : ''), 12, '#ffffff');
     txt(w, a.nowcast, 11, '#ffffff');
     return w;
   }
@@ -118,7 +133,7 @@ function zeichne(d, familie, appUrl) {
       txt(z, x.grund, 10, '#9fb3c0');
     });
     w.addSpacer();
-    txt(w, 'Stand ' + uhr(a.stand), 9, '#7f98a8');
+    if (a.lawine) lawinenZeile(w, a, false); else txt(w, 'Stand ' + uhr(a.stand), 9, '#7f98a8');
     return w;
   }
 
@@ -143,9 +158,15 @@ function zeichne(d, familie, appUrl) {
       txt(w, '⛰️ ' + a.berg.name + ' (' + a.berg.hoehe + ' m): ' + komma(a.berg.t, 1) + '°' +
         (a.berg.wind !== null ? ', Wind ' + Math.round(a.berg.wind) + ' km/h' : ''), 11, '#d9e4ea');
     }
+    if (a.lawine) {
+      w.addSpacer(6);
+      lawinenZeile(w, a, true);
+      if (a.lawine.titel) { const e = txt(w, a.lawine.titel, 10, '#9fb3c0'); e.lineLimit = 2; }
+    }
   }
   w.addSpacer();
-  txt(w, 'Stand ' + uhr(a.stand) + ' · GeoSphere/ECMWF', 9, '#7f98a8');
+  if (familie === 'medium' && a.lawine) lawinenZeile(w, a, false);
+  else txt(w, 'Stand ' + uhr(a.stand) + ' · GeoSphere/ECMWF', 9, '#7f98a8');
   return w;
 }
 

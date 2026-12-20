@@ -43,6 +43,18 @@
     }).catch(function () { return []; });
   }
 
+  // Lawinen-Regionsgrenzen einmal pro Woche laden
+  function lawinenRegionen() {
+    try {
+      var c = JSON.parse(localStorage.getItem('sportwetter-lwregionen') || 'null');
+      if (c && Date.now() - c.zeit < 7 * 86400000 && c.regionen) return Promise.resolve(c.regionen);
+    } catch (e) { /* neu laden */ }
+    return Kern.holeLawinenRegionen(holeJson, 'daten/lawinenregionen.json').then(function (r) {
+      try { localStorage.setItem('sportwetter-lwregionen', JSON.stringify({ zeit: Date.now(), regionen: r })); } catch (e) { /* Speicher voll */ }
+      return r;
+    }).catch(function () { return null; });
+  }
+
   // Standort: URL-Parameter (vom Widget) > GPS > zuletzt bekannt > Salzburg-Stadt
   function standort() {
     var q = new URLSearchParams(location.search);
@@ -62,8 +74,8 @@
   function lade() {
     $('neu').classList.add('dreht');
     standort().then(function (pos) {
-      return stationen().then(function (liste) {
-        return Kern.berechne(holeJson, pos.lat, pos.lon, { zielhoehe: einst.zielhoehe, stationen: liste });
+      return Promise.all([stationen(), lawinenRegionen()]).then(function (v) {
+        return Kern.berechne(holeJson, pos.lat, pos.lon, { zielhoehe: einst.zielhoehe, stationen: v[0], lawinenRegionen: v[1] });
       }).then(function (d) { d.posQuelle = pos.quelle; return d; });
     }).then(function (d) {
       letzteDaten = d; zeige(d);
@@ -85,16 +97,52 @@
         (w.von ? ' ' + tagUhr(w.von) + (w.bis ? ' – ' + tagUhr(w.bis) : '') : '') + '</b>' + esc(w.text) + '</div>';
     });
     h += jetztKarte(d);
+    if (d.lawine) h += lawinenKarte(d.lawine, d.zielhoehe);
     d.tage.forEach(function (t, i) { h += tagKarte(t, i, d); });
     h += regelKarte(d);
     $('inhalt').innerHTML = h;
     document.querySelectorAll('[data-klapp]').forEach(function (el) {
-      el.addEventListener('click', function () { el.closest('.tag').classList.toggle('offen'); });
+      el.addEventListener('click', function () { el.closest('.klappbar').classList.toggle('offen'); });
     });
     var sel = $('zielhoehe');
     if (sel) sel.addEventListener('change', function () { einst.zielhoehe = +sel.value; speichereEinst(); lade(); });
   }
   function tagUhr(ms) { var d = new Date(ms); return d.getDate() + '.' + (d.getMonth() + 1) + '. ' + uhr(ms); }
+
+  var SEKTOR = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  var SEKTOR_DE = { N: 'N', NE: 'NO', E: 'O', SE: 'SO', S: 'S', SW: 'SW', W: 'W', NW: 'NW' };
+  function rose(aktiv) {
+    // kleine Windrose: markierte Expositionen dunkel
+    var h = '<svg class="rose" viewBox="-22 -22 44 44" aria-label="Expositionen ' + esc(aktiv.map(function (a) { return SEKTOR_DE[a] || a; }).join(', ')) + '">';
+    SEKTOR.forEach(function (s, i) {
+      var a1 = (i * 45 - 22.5 - 90) * Math.PI / 180, a2 = (i * 45 + 22.5 - 90) * Math.PI / 180, r = 18;
+      h += '<path d="M0 0 L' + (r * Math.cos(a1)).toFixed(1) + ' ' + (r * Math.sin(a1)).toFixed(1) + ' A' + r + ' ' + r + ' 0 0 1 ' +
+        (r * Math.cos(a2)).toFixed(1) + ' ' + (r * Math.sin(a2)).toFixed(1) + ' Z" class="' + (aktiv.indexOf(s) >= 0 ? 'an' : 'aus') + '"/>';
+    });
+    return h + '<text x="0" y="-12.5" text-anchor="middle">N</text></svg>';
+  }
+  function lawinenKarte(l, ziel) {
+    var tag = l.gueltigFuer.split('-');
+    var h = '<section class="karte lawine klappbar"><h2>Lawinenlage ' + (+tag[2]) + '.' + (+tag[1]) + '.</h2>' +
+      '<div class="lw-kopf"><div class="lw-stufe s' + l.stufeZiel + '">' + l.stufeZiel + '</div><div>' +
+      '<b>' + esc(l.stufeName) + '</b> auf ' + ziel + ' m' + (l.stufeMax > l.stufeZiel ? ' <span class="leise">(max. ' + l.stufeMax + ')</span>' : '') +
+      '<div class="klein leise">' + esc(l.region) + '</div>' +
+      (l.stufen.length > 1 ? '<div class="klein">' + l.stufen.map(function (s) { return esc(s.hoehe) + ': ' + s.stufe + ' ' + esc(s.name); }).join(' · ') + '</div>' : '') +
+      '</div></div>';
+    if (l.titel) h += '<p class="lw-titel">' + esc(l.titel) + '</p>';
+    if (l.probleme.length) {
+      h += '<div class="lw-probleme">' + l.probleme.map(function (p) {
+        return '<div class="lw-problem">' + rose(p.expositionen) + '<div><b>' + esc(p.name) + '</b><div class="klein leise">' + esc(p.hoehe) +
+          (p.zeit && p.zeit !== 'all_day' ? (p.zeit === 'later' ? ' · im Tagesverlauf' : ' · vormittags') : '') + '</div></div></div>';
+      }).join('') + '</div>';
+    }
+    if (l.tendenz && l.tendenz.text) h += '<p class="klein"><b>Tendenz:</b> ' + esc(l.tendenz.text) + '</p>';
+    h += '<div class="lw-text">' + (l.text ? '<p>' + esc(l.text) + '</p>' : '') + (l.schneedecke ? '<p><b>Schneedecke:</b> ' + esc(l.schneedecke) + '</p>' : '') + '</div>';
+    h += '<div class="aufklapp" data-klapp>Ganzer Text <span class="pfeil">▾</span></div>';
+    h += '<p class="klein leise">Quelle: ' + esc(l.quelle) + (l.veroeffentlicht ? ', veröffentlicht ' + tagUhr(l.veroeffentlicht) : '') +
+      ' · <a href="' + esc(l.link) + '" target="_blank" rel="noopener">Bericht mit Karte öffnen</a></p>';
+    return h + '</section>';
+  }
 
   function jetztKarte(d) {
     var m = d.messung || {}, h = '<section class="karte"><h2>Jetzt gemessen</h2><div class="jetzt-raster">';
@@ -127,7 +175,7 @@
   }
 
   function tagKarte(t, i, d) {
-    var h = '<section class="karte tag' + (i === 0 ? ' offen' : '') + '">';
+    var h = '<section class="karte tag klappbar' + (i === 0 ? ' offen' : '') + '">';
     h += '<div class="tag-kopf" data-klapp><div class="tag-symbol">' + (SYMBOL[t.symbol] || '') + '</div>' +
       '<div class="tag-titel"><h3>' + esc(t.label) + ' <span class="leise" style="font-weight:500;font-size:14px">' + esc(t.datum) + '</span></h3>' +
       '<div class="klein">' + esc(t.quelle) + (t.sicherheit ? ' · <span class="badge ' + t.sicherheit + '">' + SICHER[t.sicherheit] + '</span>' : '') + '</div></div>' +
@@ -183,12 +231,13 @@
     var opts = [1500, 2000, 2500, 3000].map(function (v) { return '<option value="' + v + '"' + (v === d.zielhoehe ? ' selected' : '') + '>' + v + ' m</option>'; }).join('');
     return '<section class="karte"><h2>Einstellungen &amp; Regeln</h2>' +
       '<div class="zeile"><span>Bergwerte für Zielhöhe</span><select id="zielhoehe">' + opts + '</select></div>' +
-      '<p><a href="' + esc(d.lawinenUrl) + '" target="_blank" rel="noopener">❄️ Lawinenlagebericht öffnen</a> <span class="leise">– für Skitouren immer zusätzlich prüfen.</span></p>' +
+      (d.lawine ? '' : '<p><a href="' + esc(d.lawinenUrl) + '" target="_blank" rel="noopener">❄️ Lawinenlagebericht öffnen</a> <span class="leise">– derzeit kein Bericht für deinen Standort abrufbar.</span></p>') +
       '<details><summary>So entstehen die Ampeln</summary>' +
       '<ul>' +
       '<li><b>MTB</b> (' + R.mtb.fenster[0] + '–' + R.mtb.fenster[1] + ' Uhr): gelb ab ' + R.mtb.regenGelb + ' mm Regen, rot ab ' + R.mtb.regenRot + ' mm; Böen gelb ab ' + R.mtb.boeGelb + ', rot ab ' + R.mtb.boeRot + ' km/h; nasse Trails, wenn in den 24 h davor ≥ ' + R.mtb.vortagNass + ' mm; gelb unter ' + R.mtb.kaltGelb + ' °C oder bei Schneefall.</li>' +
       '<li><b>Wandern</b> (' + R.wandern.fenster[0] + '–' + R.wandern.fenster[1] + ' Uhr): gelb ab ' + R.wandern.regenGelb + ' mm, rot ab ' + R.wandern.regenRot + ' mm; Wind auf Zielhöhe gelb ab ' + R.wandern.bergWindGelb + ', rot ab ' + R.wandern.bergWindRot + ' km/h; gelb, wenn die Schneefallgrenze unter der Zielhöhe liegt.</li>' +
       '<li><b>Skitour</b> (' + R.skitour.fenster[0] + '–' + R.skitour.fenster[1] + ' Uhr): Wind auf Zielhöhe gelb ab ' + R.skitour.bergWindGelb + ', rot ab ' + R.skitour.bergWindRot + ' km/h; Neuschnee (24 h, geschätzt) gelb ab ' + R.skitour.neuschneeGelb + ', rot ab ' + R.skitour.neuschneeRot + ' cm; rot bei Regen bis auf Zielhöhe; gelb ab ' + R.skitour.warmGelb + ' °C am Berg.</li>' +
+      '<li><b>Lawinen</b>: Die Gefahrenstufe aus dem Lawinenlagebericht gilt für die Zielhöhe („Waldgrenze“ ≈ 1800 m). Skitour gelb ab Stufe 3, rot ab Stufe 4. Für den Folgetag zählt nur die Tendenz des Berichts – vorsichtig gerechnet. Neuer Bericht meist ab 17 Uhr, Aktualisierung um 7:30 Uhr. Ersetzt nicht das Lesen des ganzen Berichts und die eigene Beurteilung im Gelände.</li>' +
       '<li><b>Gewitter</b>: aus der Gewitterenergie (CAPE) zusammen mit Niederschlag – möglich ab ' + R.gewitter.moeglich + ', wahrscheinlich ab ' + R.gewitter.wahrscheinlich + ' J/kg.</li>' +
       '<li><b>„kann kippen“</b>: Im ungünstigen Fall des Ensembles (90. Perzentil) wäre die Ampel schlechter. „Prognose unsicher“ heißt: günstiger und ungünstiger Fall liegen zwei Stufen auseinander.</li>' +
       '<li><b>Quellen</b>: Heute bis übermorgen GeoSphere AROME 1 km (A), danach ECMWF (E). Bergwerte (Temperatur/Wind auf Zielhöhe) kommen immer aus ECMWF-Höhenschichten.</li>' +
