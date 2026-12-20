@@ -1,0 +1,72 @@
+# Sportwetter – Anleitung
+
+Persönliche Wetter-App für **MTB, Wandern und Skitour**: heute plus 3 Tage, immer für den aktuellen Standort.
+Es gibt zwei Teile:
+
+1. **Web-App** (Detailansicht) – läuft im Safari bzw. als App-Symbol am Home-Bildschirm.
+2. **Widget** über die Gratis-App **Scriptable** – zeigt die Ampeln direkt am Home- oder Sperrbildschirm.
+
+Adresse der Web-App (nach dem Veröffentlichen): **https://gebrandner-prog.github.io/Sportwetter/**
+
+---
+
+## Web-App aufs iPhone
+
+1. Adresse oben in **Safari** öffnen.
+2. Bei der Frage nach dem Standort **„Erlauben“** tippen.
+3. Teilen-Knopf (Quadrat mit Pfeil) → **„Zum Home-Bildschirm“** → „Hinzufügen“.
+
+## Widget einrichten (einmalig, ca. 5 Minuten)
+
+1. Im App Store **„Scriptable“** (von Simon B. Støvring, gratis) installieren und einmal öffnen.
+2. In Scriptable rechts oben **„+“** tippen → neues Skript.
+3. Den Inhalt der Datei `scriptable/Sportwetter.js` hineinkopieren.
+   Tipp: Die Datei liegt auch online unter
+   https://gebrandner-prog.github.io/Sportwetter/scriptable/Sportwetter.js – in Safari öffnen,
+   alles markieren, kopieren, in Scriptable einfügen.
+4. Oben auf den Skriptnamen tippen und ihn **„Sportwetter“** nennen. „Fertig“.
+5. Das Skript einmal antippen → es fragt nach dem **Standort**: „Beim Verwenden der App oder Widgets erlauben“.
+   Danach erscheint eine Vorschau des Widgets.
+6. Home-Bildschirm lange drücken → **„Bearbeiten“ → „Widget hinzufügen“** → Scriptable → Größe wählen
+   (mittel empfohlen) → hinzufügen.
+7. Das neue Widget lange drücken → **„Widget bearbeiten“** → bei *Script* „Sportwetter“ wählen.
+   - *When Interacting*: „Open URL“ wählen nicht nötig – Antippen öffnet automatisch die Web-App.
+   - *Parameter* (optional): Zielhöhe in Metern, z. B. `2500`. Ohne Angabe gilt 2000 m.
+
+**Sperrbildschirm:** Sperrbildschirm lange drücken → Anpassen → Widgets → Scriptable (rechteckig) →
+ebenfalls „Sportwetter“ wählen. Dort steht ✓ = grün, ~ = gelb, ✗ = rot.
+
+iOS aktualisiert Widgets selbst, meist alle 15–30 Minuten.
+
+---
+
+## Was die Anzeigen bedeuten
+
+| Anzeige | Bedeutung |
+|---|---|
+| Ampel grün / gelb / rot | Bewertung für die jeweilige Sportart im typischen Zeitfenster (MTB 9–17, Wandern 8–17, Skitour 7–14 Uhr) |
+| „kann kippen“ / `?` im Widget | Im ungünstigen Fall des Ensembles wäre die Ampel schlechter |
+| Prognose sicher / mittel / unsicher | wie weit günstiger und ungünstiger Fall auseinanderliegen |
+| Jetzt gemessen | echte 10-Minuten-Messwerte der nächsten Station im Tal und am Berg |
+| Prognose für jetzt … zu warm/kalt | Vergleich Prognose ↔ Messung – zeigt, wie gut das Modell heute liegt |
+| Regen ab / bis ca. … | Nowcast von GeoSphere, 15-Minuten-Schritte, 3 Stunden voraus |
+| Quelle A / E | A = GeoSphere AROME 1 km (heute bis übermorgen), E = ECMWF (3. Tag, gröber) |
+
+Die Grenzwerte stehen in der Web-App unter **„Einstellungen & Regeln → So entstehen die Ampeln“**.
+Ändern: in `js/kern.js` oben im Block `REGELN` – oder einfach Claude sagen, was angepasst werden soll.
+
+**Wichtig für Skitouren:** Die App ersetzt **nicht** den Lawinenlagebericht. Der Link dazu ist in der App.
+
+---
+
+## Technisches (für später)
+
+- Ordner: `index.html`, `css/app.css`, `js/kern.js` (Datenabruf + Ampeln, gemeinsam für App und Widget),
+  `js/app.js` (Anzeige), `sw.js` (Offline-Hülle), `scriptable/Sportwetter.js` (Lader fürs Widget),
+  `scriptable/widget-modul.js` (Widget-Aussehen).
+- Das Widget lädt `kern.js` und `widget-modul.js` höchstens alle 6 Stunden neu von der Webseite.
+  Änderungen kommen also automatisch aufs iPhone, ohne das Skript neu einzufügen.
+- Bei Änderungen an der Web-App: `?v=…` in `index.html` und `VERSION` in `sw.js` gemeinsam hochzählen.
+- Lokale Vorschau: Eintrag „sportwetter“ in `.claude/launch.json`, Port 8811.
+- Datenquellen: GeoSphere Austria Data Hub (CC BY 4.0), Open-Meteo (ECMWF, CC BY 4.0).
+  Grenze bei GeoSphere: 240 Abfragen pro Stunde je Gerät – ein Seitenaufruf braucht 5.

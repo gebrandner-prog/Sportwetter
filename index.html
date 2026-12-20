@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sportwetter</title>
+  <meta name="theme-color" content="#0f2a3d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sportwetter">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="css/app.css?v=4">
+</head>
+<body>
+  <header class="kopf">
+    <div class="kopf-zeile">
+      <div>
+        <h1 id="ort">Sportwetter</h1>
+        <p id="unterzeile" class="leise">Standort wird ermittelt …</p>
+      </div>
+      <button id="neu" class="rund" aria-label="Aktualisieren" title="Aktualisieren">⟳</button>
+    </div>
+  </header>
+
+  <main id="inhalt">
+    <div class="laden" id="laden">
+      <div class="kreisel"></div>
+      <p>Wetterdaten werden geladen …</p>
+    </div>
+  </main>
+
+  <footer class="fuss leise">
+    <p>Daten: <a href="https://data.hub.geosphere.at/" target="_blank" rel="noopener">GeoSphere Austria</a> (AROME, Ensemble, Nowcast, Stationen, Warnungen) ·
+      <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (ECMWF) · CC BY 4.0</p>
+  </footer>
+
+  <script src="js/kern.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
+</body>
+</html>
