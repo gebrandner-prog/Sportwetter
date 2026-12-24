@@ -56,9 +56,8 @@
   // Hilfsfunktionen
   // ------------------------------------------------------------------
   function zahl(x) { return (x === null || x === undefined || isNaN(x)) ? null : Number(x); }
-  function rund(x, n) { if (x === null || x === undefined) return null; var f = Math.pow(10, n || 0); return Math.round(x * f) / f; }
+  function rund(x, n) { if (x === null || x === undefined) return null; var f = Math.pow(10, n || 0); return Math.round(x * f) / f || 0; }
   function de(x) { return String(x).replace('.', ','); }
-  function stundeMs(ms) { return Math.floor(ms / 3600000) * 3600000; }
   function tagSchluessel(ms) {
     var d = new Date(ms);
     return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
@@ -115,7 +114,8 @@
   // ------------------------------------------------------------------
   // Abrufe
   // ------------------------------------------------------------------
-  function holeAlles(holeJson, lat, lon, stationsListe) {
+  function holeAlles(holeJson, lat, lon, stationsListe, teil) {
+    teil = teil || {}; // sammelt, was schon da ist (für die vorläufige Anzeige)
     var ll = 'lat_lon=' + lat.toFixed(4) + ',' + lon.toFixed(4) + '&output_format=geojson';
     var urls = {
       arome: GS + 'timeseries/forecast/nwp-v2-1h-1km?' + ll + '&parameters=2t,tp,sf,10fg,tcc,sund,cape,snowlmt,2r',
@@ -129,15 +129,23 @@
     };
     function sicher(p) { return p.then(function (x) { return x; }, function (e) { return { _fehler: String(e && e.message || e) }; }); }
     var keys = Object.keys(urls);
-    return Promise.all(keys.map(function (k) { return sicher(holeJson(urls[k])); })).then(function (res) {
-      var r = {}; keys.forEach(function (k, i) { r[k] = res[i]; });
+    // Vorhersagen starten sofort; Stationsliste (darf ein Promise sein) und Messwerte laufen parallel dazu
+    var vorhersage = Promise.all(keys.map(function (k) { return sicher(holeJson(urls[k])).then(function (x) { teil[k] = x; return x; }); }));
+    var stationsTeil = Promise.resolve(stationsListe).then(function (liste) {
+      var r = {};
       // Stationen: nächste Tal- und Bergstation, dann deren aktuelle Messwerte
-      var st = waehleStationen(stationsListe, lat, lon);
-      r.stationen = st;
+      var st = waehleStationen(liste, lat, lon);
+      r.stationen = teil.stationen = st;
       var ids = [st.tal].concat(st.bergKandidaten || []).filter(Boolean).map(function (s) { return s.id; });
       if (!ids.length) return r;
-      var u = GS + 'station/current/tawes-v1-10min?station_ids=' + ids.join(',') + '&parameters=TL,RF,FF,FFX,RR,SCHNEE,SO&output_format=geojson';
-      return sicher(holeJson(u)).then(function (m) { r.messung = m; return r; });
+      // Letzte 50 Minuten statt nur „current“: Der neueste Zeitpunkt ist oft noch leer
+      function utc(ms) { return new Date(ms).toISOString().slice(0, 16); }
+      var u = GS + 'station/historical/tawes-v1-10min?station_ids=' + ids.join(',') + '&parameters=TL,RF,FF,FFX,RR,SCHNEE,SO&output_format=geojson' +
+        '&start=' + utc(Date.now() - 50 * 60000) + '&end=' + utc(Date.now());
+      return sicher(holeJson(u)).then(function (m) { r.messung = teil.messung = m; return r; });
+    });
+    return Promise.all([vorhersage, stationsTeil]).then(function (x) {
+      var r = x[1]; keys.forEach(function (k, i) { r[k] = x[0][i]; }); return r;
     });
   }
 
@@ -153,9 +161,10 @@
     if (!liste || !liste.length) return {};
     var mit = liste.map(function (s) { return { s: s, d: abstandKm(lat, lon, s.lat, s.lon) }; });
     mit.sort(function (a, b) { return a.d - b.d; });
-    var tal = mit[0];
-    // drei Kandidaten am Berg – nicht jede Bergstation misst alles (z. B. Temperatur)
-    var berge = mit.filter(function (x) { return x.s.hoehe >= 1500 && x.d <= 60 && x.s.id !== tal.s.id; }).slice(0, 4);
+    // Außerhalb Österreichs gibt es keine TAWES-Station: lieber nichts zeigen als eine weit entfernte
+    var tal = mit[0].d <= 40 ? mit[0] : null;
+    // vier Kandidaten am Berg, deutlich höher als die Talstation – nicht jede Bergstation misst alles (z. B. Temperatur)
+    var berge = mit.filter(function (x) { return x.s.hoehe >= Math.max(1500, tal ? tal.s.hoehe + 300 : 0) && x.d <= 60; }).slice(0, 4);
     function aus(x) { return x ? { id: x.s.id, name: schoenerName(x.s.name), hoehe: Math.round(x.s.hoehe), km: rund(x.d, 1), land: x.s.land } : null; }
     return { tal: aus(tal), bergKandidaten: berge.map(aus) };
   }
@@ -187,6 +196,7 @@
           sonne: ec.sunshine_duration[i] !== null ? ec.sunshine_duration[i] / 3600 : null, // Anteil der Stunde
           cape: zahl(ec.cape[i]),
           schneefallgrenze: nh !== null ? Math.max(0, nh - 300) : null,
+          nullgrad: nh !== null ? Math.max(0, nh) : null,
           bergT: aufHoehe(stufenT, ziel),
           bergWind: aufHoehe(stufenW.filter(function (x) { return x[1] !== null; }), ziel)
         };
@@ -197,16 +207,21 @@
       var w = ar.werte;
       ar.zeiten.forEach(function (ms, i) {
         var alt = h[ms] || { ms: ms };
+        // Fehlt ein AROME-Wert, bleibt der ECMWF-Wert stehen
+        function setz(name, wert) { if (wert !== null) alt[name] = wert; else if (alt[name] === undefined) alt[name] = null; }
+        function aus(k) { return w[k] ? zahl(w[k][i]) : null; }
+        var boe = aus('10fg'), sund = aus('sund');
         alt.quelle = 'AROME';
-        alt.t = zahl(w['2t'][i]);
-        alt.regen = zahl(w.tp[i]);
-        alt.schnee = w.sf[i] !== null ? w.sf[i] : null; // kg/m² Wasser ≈ cm Neuschnee
-        alt.boe = w['10fg'][i] !== null ? w['10fg'][i] * 3.6 : null;
-        alt.wolken = zahl(w.tcc[i]);
-        alt.sonne = w.sund[i] !== null ? Math.min(1, w.sund[i] / 3600) : null;
-        alt.cape = zahl(w.cape[i]);
-        alt.schneefallgrenze = zahl(w.snowlmt[i]);
-        alt.feuchte = zahl(w['2r'][i]);
+        setz('t', aus('2t'));
+        setz('regen', aus('tp'));
+        setz('schnee', aus('sf')); // kg/m² Wasser ≈ cm Neuschnee
+        setz('boe', boe !== null ? boe * 3.6 : null);
+        setz('wolken', aus('tcc'));
+        setz('sonne', sund !== null ? Math.min(1, sund / 3600) : null);
+        setz('cape', aus('cape'));
+        setz('schneefallgrenze', aus('snowlmt'));
+        setz('feuchte', aus('2r'));
+        ['nullgrad', 'bergT', 'bergWind'].forEach(function (k) { if (alt[k] === undefined) alt[k] = null; });
         h[ms] = alt;
       });
     }
@@ -269,19 +284,20 @@
     var R = REGELN[sport], k = kennwerte(std, variante), farbe = 'gruen', gruende = [];
     function setz(f, text) { farbe = schlechter(farbe, f); gruende.push({ farbe: f, text: text }); }
     var regenTxt = de(rund(k.regen, 1)) + ' mm';
+    var wort = k.schneeTal >= k.regen * 0.5 && k.schneeTal > 0 ? 'Schneefall' : 'Regen'; // im Tal
     if (sport === 'mtb') {
-      if (k.regen >= R.regenRot) setz('rot', 'Regen ' + regenTxt);
-      else if (k.regen >= R.regenGelb) setz('gelb', 'etwas Regen (' + regenTxt + ')');
+      if (k.regen >= R.regenRot) setz('rot', wort + ' ' + regenTxt);
+      else if (k.regen >= R.regenGelb) setz('gelb', 'etwas ' + wort + ' (' + regenTxt + ')');
       if (k.boe !== null && k.boe >= R.boeRot) setz('rot', 'Sturmböen bis ' + Math.round(k.boe) + ' km/h');
       else if (k.boe !== null && k.boe >= R.boeGelb) setz('gelb', 'Böen bis ' + Math.round(k.boe) + ' km/h');
       if (k.gewitter === 'wahrscheinlich') setz('rot', 'Gewitter wahrscheinlich');
       else if (k.gewitter === 'moeglich') setz('gelb', 'Gewitter möglich');
       if (kontext.vortagRegen >= R.vortagNass) setz('gelb', 'Trails nass (' + Math.round(kontext.vortagRegen) + ' mm in den 24 h davor)');
-      if (k.schneeTal >= R.schneeGelb) setz('gelb', 'Schneefall im Tal');
+      if (k.schneeTal >= R.schneeGelb && !(wort === 'Schneefall' && k.regen >= R.regenGelb)) setz('gelb', 'Schneefall im Tal');
       if (k.tmax !== null && k.tmax < R.kaltGelb) setz('gelb', 'kalt (max. ' + Math.round(k.tmax) + ' °C)');
     } else if (sport === 'wandern') {
-      if (k.regen >= R.regenRot) setz('rot', 'Regen ' + regenTxt);
-      else if (k.regen >= R.regenGelb) setz('gelb', 'zeitweise Regen (' + regenTxt + ')');
+      if (k.regen >= R.regenRot) setz('rot', wort + ' ' + regenTxt);
+      else if (k.regen >= R.regenGelb) setz('gelb', 'zeitweise ' + wort + ' (' + regenTxt + ')');
       if (k.gewitter === 'wahrscheinlich') setz('rot', 'Gewitter wahrscheinlich');
       else if (k.gewitter === 'moeglich') setz('gelb', 'Gewitter möglich');
       if (k.bergWind !== null && k.bergWind >= R.bergWindRot) setz('rot', 'Sturm am Berg (' + Math.round(k.bergWind) + ' km/h auf ' + REGELN.zielhoehe + ' m)');
@@ -307,7 +323,8 @@
   function baueTage(stunden, jetzt) {
     var heute = tagSchluessel(jetzt), tage = [];
     var nachTag = {};
-    stunden.forEach(function (s) { var k = tagSchluessel(s.ms); (nachTag[k] = nachTag[k] || []).push(s); });
+    // Der Wert um 0 Uhr beschreibt die Stunde 23–24 Uhr und gehört daher noch zum Vortag
+    stunden.forEach(function (s) { var k = tagSchluessel(s.ms - 1); (nachTag[k] = nachTag[k] || []).push(s); });
     var schluessel = Object.keys(nachTag).sort().filter(function (k) { return k >= heute; }).slice(0, 4);
     schluessel.forEach(function (k, idx) {
       var alle = nachTag[k];
@@ -324,7 +341,7 @@
           return hh > f[0] && hh <= f[1] && (idx > 0 || s.ms > jetzt);
         });
       }
-      var ampel = {}, sicherheit = null, kipp = [];
+      var ampel = {}, sicherheit = null;
       ['mtb', 'wandern', 'skitour'].forEach(function (sport) {
         var std = zeitfenster(sport);
         if (!std.length) { ampel[sport] = { farbe: 'grau', gruende: [{ farbe: 'grau', text: 'für heute vorbei' }] }; return; }
@@ -332,7 +349,8 @@
         var v = vorher(beginn, 24);
         var kontext = {
           vortagRegen: summe(v, function (s) { return s.regen; }),
-          neuschnee24: summe(v.concat(std), function (s) {
+          // 24 h bis zum Ende des Tourenfensters
+          neuschnee24: summe(vorher(std[std.length - 1].ms, 24), function (s) {
             return (s.schneefallgrenze !== null && s.schneefallgrenze < REGELN.zielhoehe) ? (s.regen || 0) : 0;
           })
         };
@@ -344,13 +362,12 @@
           normal.spanne = { gut: gut.farbe, schlecht: schlecht.farbe };
           var d = FARBEN.indexOf(schlecht.farbe) - FARBEN.indexOf(gut.farbe);
           normal.sicherheit = d <= 0 ? 'hoch' : (d === 1 ? 'mittel' : 'gering');
-          if (schlecht.farbe !== normal.farbe) kipp.push(sport);
         } else {
           normal.sicherheit = null;
         }
         ampel[sport] = normal;
       });
-      var tagStd = alle.filter(function (s) { var hh = new Date(s.ms).getHours(); return hh >= 1 && hh <= 23 || hh === 0; });
+      var tagStd = alle;
       var quellen = {}; alle.forEach(function (s) { quellen[s.quelle] = (quellen[s.quelle] || 0) + 1; });
       var aromeAnteil = (quellen.AROME || 0) / alle.length;
       var sicherWerte = ['mtb', 'wandern', 'skitour'].map(function (s) { return ampel[s].sicherheit; }).filter(Boolean);
@@ -370,9 +387,9 @@
         boeMax: rund(maxi(tagStd, function (s) { return s.boe; }), 0),
         sonne: rund(summe(tagStd, function (s) { return s.sonne; }), 1),
         schneefallgrenze: rund(mini(tagStd.filter(function (s) { return (s.regen || 0) > 0.1; }), function (s) { return s.schneefallgrenze; }), -2),
+        nullgrad: rund(mini(alle.filter(function (s) { var hh = new Date(s.ms).getHours(); return hh >= 9 && hh <= 16; }), function (s) { return s.nullgrad; }), -2),
         gewitter: gewitterStufe(alle.filter(function (s) { var hh = new Date(s.ms).getHours(); return hh >= 10 && hh <= 21; })),
         sicherheit: sicherheit,
-        kippt: kipp,
         ampel: ampel,
         symbol: symbol(tagStd),
         stunden: alle
@@ -404,12 +421,16 @@
     var aus = {}, gefunden = [];
     var m = roh.messung;
     if (!m || !m.features) return aus;
-    var zeit = m.timestamps && m.timestamps.length ? Date.parse(m.timestamps[m.timestamps.length - 1]) : null;
+    var zeiten = (m.timestamps || []).map(function (t) { return Date.parse(t); });
     m.features.forEach(function (f) {
       var id = String(f.properties.station), p = f.properties.parameters;
-      function letzt(name) { if (!p[name]) return null; var d = p[name].data; return zahl(d[d.length - 1]); }
+      // jüngster Zeitpunkt, zu dem diese Station Temperatur oder Wind geliefert hat
+      var j = zeiten.length - 1;
+      function wertBei(name, i) { return p[name] && p[name].data ? zahl(p[name].data[i]) : null; }
+      while (j >= 0 && wertBei('TL', j) === null && wertBei('FF', j) === null) j--;
+      function letzt(name) { return j >= 0 ? wertBei(name, j) : null; }
       var wert = {
-        zeit: zeit, t: letzt('TL'), feuchte: letzt('RF'),
+        zeit: j >= 0 ? zeiten[j] : null, t: letzt('TL'), feuchte: letzt('RF'),
         wind: letzt('FF') !== null ? letzt('FF') * 3.6 : null,
         boe: letzt('FFX') !== null ? letzt('FFX') * 3.6 : null,
         regen10: letzt('RR'), schneehoehe: letzt('SCHNEE'), sonne10: letzt('SO')
@@ -451,20 +472,26 @@
 
   var WARNTYP = { 1: 'Sturm', 2: 'Regen', 3: 'Schnee', 4: 'Glatteis', 5: 'Gewitter', 6: 'Hitze', 7: 'Kälte' };
   var WARNSTUFE = { 1: 'gelb', 2: 'orange', 3: 'rot' };
-  function leseWarnungen(roh) {
+  function warnZeit(sek, text) {
+    if (sek && !isNaN(sek)) return Number(sek) * 1000;
+    var m = /^(\d+)\.(\d+)\.(\d{4}) (\d+):(\d+)/.exec(text || '');
+    return m ? new Date(+m[3], m[2] - 1, +m[1], +m[4], +m[5]).getTime() : null;
+  }
+  function leseWarnungen(roh, jetzt) {
     var w = roh.warn;
     var ort = w && w.properties && w.properties.location && w.properties.location.properties ? w.properties.location.properties.name : null;
     var liste = (w && w.properties && w.properties.warnings) || [];
     var warnungen = liste.map(function (x) {
       var p = x.properties || x;
       return {
-        typ: WARNTYP[p.warntypid] || 'Warnung',
+        typ: WARNTYP[p.warntypid] || 'Wetter',
         stufe: WARNSTUFE[p.warnstufeid] || 'gelb',
-        von: p.start ? Number(p.start) * 1000 : null,
-        bis: p.end ? Number(p.end) * 1000 : null,
-        text: p.text || p.meteotext || ''
+        von: warnZeit(p.start, p.begin),
+        bis: warnZeit(p.end, p.end),
+        text: p.meteotext || p.text || '',
+        auswirkungen: String(p.auswirkungen || '').split(/\r?\n/).map(function (z) { return z.replace(/^\s*\*\s*/, '').trim(); }).filter(Boolean)
       };
-    });
+    }).filter(function (x) { return x.bis === null || x.bis > jetzt; });
     return { ort: ort, liste: warnungen };
   }
 
@@ -516,6 +543,7 @@
   }
   function hoehenText(el) {
     if (!el) return 'alle Höhen';
+    if (el.lowerBound && el.upperBound) return (el.lowerBound === 'treeline' ? 'Waldgrenze' : el.lowerBound + ' m') + ' bis ' + (el.upperBound === 'treeline' ? 'Waldgrenze' : el.upperBound + ' m');
     if (el.lowerBound) return 'ab ' + (el.lowerBound === 'treeline' ? 'Waldgrenze' : el.lowerBound + ' m');
     if (el.upperBound) return 'bis ' + (el.upperBound === 'treeline' ? 'Waldgrenze' : el.upperBound + ' m');
     return 'alle Höhen';
@@ -575,7 +603,7 @@
 
   // Bericht in die Skitour-Ampel einrechnen
   function lawineInAmpel(tage, lw) {
-    if (!lw) return;
+    if (!lw || !lw.stufeZiel) return; // ohne Stufenangabe nichts einrechnen
     var t = tage.filter(function (x) { return x.schluessel === lw.gueltigFuer; })[0];
     if (t && t.ampel.skitour && t.ampel.skitour.farbe !== 'grau') {
       var a = t.ampel.skitour, s = lw.stufeZiel;
@@ -600,9 +628,23 @@
           : st === 3 ? 'gelb'
           : (st === 2 && art === 'increasing') ? 'gelb' : 'gruen';
         g.farbe = schlechter(g.farbe, f);
-        g.gruende.push({ farbe: f, text: 'Lawinengefahr ' + tt + ' (heute ' + lw.stufeZiel + ')' });
+        if (g.spanne) g.spanne.schlecht = schlechter(g.spanne.schlecht, g.farbe);
+        g.gruende.push({ farbe: f, text: 'Lawinengefahr ' + tt + ' (zuletzt Stufe ' + lw.stufeZiel + ')' });
       }
     }
+  }
+
+  // ------------------------------------------------------------------
+  // „kann kippen“: nur, wenn der ungünstige Fall wirklich schlechter ist als die Ampel
+  function markiereKippt(tage) {
+    tage.forEach(function (t) {
+      Object.keys(t.ampel).forEach(function (s) {
+        var a = t.ampel[s];
+        // Der entscheidende Grund steht vorne (Widgets zeigen nur den ersten)
+        a.gruende = ['rot', 'gelb', 'gruen', 'grau'].reduce(function (l, f) { return l.concat(a.gruende.filter(function (g) { return g.farbe === f; })); }, []);
+        a.kippt = !!(a.spanne && FARBEN.indexOf(a.spanne.schlecht) > FARBEN.indexOf(a.farbe));
+      });
+    });
   }
 
   // ------------------------------------------------------------------
@@ -615,19 +657,35 @@
     var liste = optionen.stationen ? Promise.resolve(optionen.stationen) : holeStationsListe(holeJson).catch(function () { return []; });
     var regionen = optionen.lawinenRegionen ? Promise.resolve(optionen.lawinenRegionen)
       : holeLawinenRegionen(holeJson, optionen.regionenUrl).catch(function () { return null; });
-    return Promise.all([liste, regionen]).then(function (vorab) {
-      var stationsListe = vorab[0];
-      return Promise.all([
-        holeAlles(holeJson, lat, lon, stationsListe),
-        holeLawine(holeJson, lat, lon, vorab[1], REGELN.zielhoehe)
-      ]).then(function (beides) {
-        var roh = beides[0], lawine = beides[1];
+    // Die 1-km-Vorhersage braucht manchmal 10 s und mehr. Mit optionen.vorlaeufig(d) gibt es
+    // nach kurzer Zeit schon ein Ergebnis aus den schnellen Quellen.
+    var teil = {}, fertig = false, lawineTeil = null, wecker = null;
+    if (optionen.vorlaeufig) {
+      wecker = setTimeout(function () {
+        if (fertig || !teil.ecmwf || teil.ecmwf._fehler) return;
+        var d; try { d = auswerten(Object.assign({}, teil), lawineTeil, []); } catch (e) { return; }
+        d.vorlaeufig = true; optionen.vorlaeufig(d);
+      }, 2000);
+    }
+    return Promise.all([
+      holeAlles(holeJson, lat, lon, liste, teil),
+      regionen.then(function (reg) { return holeLawine(holeJson, lat, lon, reg, REGELN.zielhoehe); }).then(function (l) { lawineTeil = l; return l; }),
+      liste
+    ]).then(function (x) { fertig = true; if (wecker) clearTimeout(wecker); return auswerten(x[0], x[1], x[2]); });
+
+    function auswerten(roh, lawine, stationsListe) {
         var stunden = baueStunden(roh, REGELN.zielhoehe);
         var tage = baueTage(stunden, jetzt);
+        if (!tage.length) throw new Error('Keine Vorhersagedaten erhalten. Bitte Internetverbindung prüfen.');
         lawineInAmpel(tage, lawine);
+        markiereKippt(tage);
+        var sonne = roh.ecmwf && roh.ecmwf.daily || {};
+        (sonne.sunrise || []).forEach(function (x, i) {
+          tage.forEach(function (t) { if (t.schluessel === tagSchluessel(x * 1000)) { t.aufgang = x * 1000; t.untergang = sonne.sunset[i] * 1000; } });
+        });
         var messung = leseMessung(roh);
-        var warn = leseWarnungen(roh);
-        var jetztStd = stunden.filter(function (s) { return s.ms >= stundeMs(jetzt); })[0] || null;
+        var warn = leseWarnungen(roh, jetzt);
+        var jetztStd = stunden.filter(function (s) { return Math.abs(s.ms - jetzt) <= 1800000; })[0] || null;
         var ar = gsReihe(roh.arome);
         var fehler = {};
         ['arome', 'ens', 'now', 'warn', 'ecmwf', 'messung'].forEach(function (k) { if (roh[k] && roh[k]._fehler) fehler[k] = roh[k]._fehler; });
@@ -649,8 +707,7 @@
           lawinenUrl: lawine ? lawine.link : (land === 'Salzburg' ? LAWINE_SBG : LAWINE_URL),
           fehler: fehler
         };
-      });
-    });
+    }
   }
 
   var Kern = { berechne: berechne, REGELN: REGELN, holeStationsListe: holeStationsListe, holeLawinenRegionen: holeLawinenRegionen, _intern: { aufHoehe: aufHoehe, nullHoehe: nullHoehe, bewerte: bewerte, baueStunden: baueStunden, baueTage: baueTage } };

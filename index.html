@@ -4,40 +4,57 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Sportwetter</title>
-  <meta name="theme-color" content="#0f2a3d">
+  <meta name="description" content="Wetter für MTB, Wandern und Skitour an deinem Standort: heute und die nächsten 3 Tage.">
+  <meta name="theme-color" content="#16302c">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sportwetter">
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" href="icon-192.png">
-  <link rel="stylesheet" href="css/app.css?v=5">
+  <link rel="stylesheet" href="css/app.css?v=6">
 </head>
 <body>
-  <header class="kopf">
-    <div class="kopf-zeile">
-      <div>
-        <h1 id="ort">Sportwetter</h1>
-        <p id="unterzeile" class="leise">Standort wird ermittelt …</p>
+  <header class="himmel">
+    <div class="breite">
+      <div class="kopf">
+        <div>
+          <h1 id="ort">Sportwetter</h1>
+          <p id="unterzeile">Standort wird ermittelt</p>
+        </div>
+        <button id="neu" class="neu" aria-label="Aktualisieren">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v4.500h-4.500"/></svg>
+        </button>
       </div>
-      <button id="neu" class="rund" aria-label="Aktualisieren" title="Aktualisieren">⟳</button>
+      <div id="warnungen"></div>
+      <div id="jetzt"></div>
+      <div id="profil">
+        <div class="foto">
+          <img src="img/hausberg.webp?v=6" alt="" width="768" height="541">
+          <img id="schnee" src="img/hausberg-schnee.webp?v=6" alt="" width="768" height="541">
+        </div>
+        <div id="schilder"></div>
+      </div>
     </div>
+    <div class="hang"><div class="breite" id="tafel"></div></div>
   </header>
 
-  <main id="inhalt">
-    <div class="laden" id="laden">
-      <div class="kreisel"></div>
-      <p>Wetterdaten werden geladen …</p>
+  <main class="breite">
+    <p id="hinweis" class="hinweis" role="status" hidden></p>
+    <div id="laden" class="laden"><p>Wetterdaten werden geladen</p></div>
+    <div id="inhalt" hidden>
+      <section id="tag" aria-live="polite"></section>
+      <div id="neben"></div>
     </div>
   </main>
 
-  <footer class="fuss leise">
-    <p>Daten: <a href="https://data.hub.geosphere.at/" target="_blank" rel="noopener">GeoSphere Austria</a> (AROME, Ensemble, Nowcast, Stationen, Warnungen) ·
-      <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (ECMWF) · CC BY 4.0 ·
-      Lawinen: Lawinenwarndienste über <a href="https://avalanche.report/" target="_blank" rel="noopener">avalanche.report</a></p>
+  <footer class="breite fuss">
+    <p>Daten von <a href="https://data.hub.geosphere.at/" target="_blank" rel="noopener">GeoSphere Austria</a> und
+      <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (ECMWF), CC BY 4.0. Lawinenberichte der Warndienste über
+      <a href="https://avalanche.report/" target="_blank" rel="noopener">avalanche.report</a>.</p>
   </footer>
 
-  <script src="js/kern.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/kern.js?v=6"></script>
+  <script src="js/app.js?v=6"></script>
 </body>
 </html>

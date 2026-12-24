@@ -85,3 +85,10 @@ Der Link zum vollständigen Bericht mit Karte ist in der Lawinen-Karte.
 - Datenquellen: GeoSphere Austria Data Hub (CC BY 4.0), Open-Meteo (ECMWF, CC BY 4.0),
   Lawinenwarndienste über avalanche.report (EAWS-Bulletins), Regionsgrenzen von regions.avalanches.org.
   Grenze bei GeoSphere: 240 Abfragen pro Stunde je Gerät – ein Seitenaufruf braucht 5.
+
+## Die Web-App lesen (Version 6)
+- **Hausberg-Foto:** Der Himmel hat die Farbe des Wetters, weiß ist der Berg oberhalb der Schneefallgrenze. Tal, Schneefallgrenze und Zielhöhe sind maßstäblich eingezeichnet. Fällt kein Niederschlag, steht dort die Nullgradgrenze.
+- **Tafel:** grüner Haken = passt, gelbes Dreieck = mit Abstrichen, rotes Achteck = eher nicht. Ein kleiner Punkt daneben heißt „kann kippen“.
+- **Tag antippen:** Berg, Begründungen und Stundenverlauf wechseln auf diesen Tag.
+- **Orange oder rote Leiste oben:** Unwetterwarnung, antippen zeigt den ganzen Text.
+- **„Vorläufig“:** Die genaue 1-km-Vorhersage braucht manchmal über 10 Sekunden. Bis dahin siehst du die schnellen Quellen.

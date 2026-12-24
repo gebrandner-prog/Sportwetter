@@ -30,7 +30,7 @@ function aufbereiten(d) {
       tmin: x.tmin, tmax: x.tmax, regen: x.regen, unsicher: x.sicherheit === 'gering',
       ampel: ['mtb', 'wandern', 'skitour'].map(s => ({
         sport: s, farbe: x.ampel[s].farbe,
-        grund: x.ampel[s].gruende[0].text, kippt: !!(x.ampel[s].spanne && x.ampel[s].spanne.schlecht !== x.ampel[s].farbe)
+        grund: x.ampel[s].gruende[0].text, kippt: !!x.ampel[s].kippt
       }))
     })),
     lawine: d.lawine ? { stufe: d.lawine.stufeZiel, name: d.lawine.stufeName, titel: d.lawine.titel, region: d.lawine.region,

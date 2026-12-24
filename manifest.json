@@ -3,8 +3,8 @@
   "short_name": "Sportwetter",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0f2a3d",
-  "theme_color": "#0f2a3d",
+  "background_color": "#16302c",
+  "theme_color": "#16302c",
   "lang": "de",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
